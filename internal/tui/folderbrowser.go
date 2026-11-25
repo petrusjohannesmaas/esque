@@ -31,6 +31,7 @@ type folderBrowser struct {
 	found      sqlitefile.Found
 	showHidden bool
 	cursor     int
+	offset     int // first listed folder shown, so the cursor stays on screen
 	status     string
 	loading    string
 }
@@ -144,24 +145,39 @@ func (s *folderBrowser) visible() []string {
 }
 
 func (s *folderBrowser) view() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\n", s.path)
-	dirs := s.visible()
-	for i, name := range dirs {
-		fmt.Fprintf(&b, "%s %s\n", cursorMark(i == s.cursor), name)
-	}
-	b.WriteString("\n")
+	header := s.path + "\n\n"
+
+	var footer strings.Builder
+	footer.WriteString("\n")
 	switch {
 	case s.loading != "":
-		b.WriteString("Reading\n")
+		footer.WriteString("Reading\n")
 	case len(s.found.Files) > 0:
-		fmt.Fprintf(&b, "%s\n", strings.Join(s.found.Files, ", "))
+		fmt.Fprintf(&footer, "%s\n", strings.Join(s.found.Files, ", "))
 	default:
-		fmt.Fprintf(&b, "%s\n", s.found.Reason())
+		fmt.Fprintf(&footer, "%s\n", s.found.Reason())
 	}
 	if s.status != "" {
-		fmt.Fprintf(&b, "%s\n", s.status)
+		fmt.Fprintf(&footer, "%s\n", s.status)
 	}
-	b.WriteString(folderBrowserHints)
+	footer.WriteString(folderBrowserHints)
+
+	// The renderer drops the top lines of a view taller than the terminal,
+	// so list only the folders that fit between the header and the footer.
+	dirs := s.visible()
+	first, last := 0, len(dirs)
+	if height := s.form.m.height; height > 0 {
+		rows := max(height-1-strings.Count(header, "\n")-strings.Count(footer.String(), "\n"), 1)
+		s.offset = min(s.offset, s.cursor)
+		s.offset = max(s.offset, s.cursor-rows+1, 0)
+		first, last = s.offset, min(s.offset+rows, len(dirs))
+	}
+
+	var b strings.Builder
+	b.WriteString(header)
+	for i := first; i < last; i++ {
+		fmt.Fprintf(&b, "%s %s\n", cursorMark(i == s.cursor), dirs[i])
+	}
+	b.WriteString(footer.String())
 	return b.String()
 }

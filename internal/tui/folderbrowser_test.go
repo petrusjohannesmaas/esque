@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/exp/teatest"
+
+	"github.com/petrusjohannesmaas/esque/internal/tui"
 )
 
 // capture waits for output that matches cond and returns that output.
@@ -336,6 +339,42 @@ func TestBrowserTogglesHiddenFolders(t *testing.T) {
 	if strings.Contains(final, ".local") {
 		t.Errorf("hidden folder is listed after . was pressed twice in:\n%s", final)
 	}
+}
+
+func TestBrowserScrollsLargeFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for i := range 100 {
+		if err := os.Mkdir(filepath.Join(home, fmt.Sprintf("d%03d", i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgPath := filepath.Join(t.TempDir(), "esque", "config.json")
+	model, err := tui.New(cfgPath, tui.Deps{})
+	if err != nil {
+		t.Fatalf("tui.New: %v", err)
+	}
+	const height = 20
+	tm := teatest.NewTestModel(t, model, teatest.WithInitialTermSize(100, height))
+	var seen bytes.Buffer
+
+	openBrowser(t, tm, &seen)
+	waitFor(t, tm, &seen, contains("> d000"))
+	for range 30 {
+		tm.Send(key('j'))
+	}
+	waitFor(t, tm, &seen, contains("> d030"))
+
+	stop(t, tm)
+
+	final := tm.FinalModel(t).View()
+	if lines := strings.Count(final, "\n") + 1; lines > height {
+		t.Errorf("browser view is %d lines, want at most %d in:\n%s", lines, height, final)
+	}
+	if !strings.HasPrefix(final, home+"\n") {
+		t.Errorf("browser does not show the path %q at the top in:\n%s", home, final)
+	}
+	assertShows(t, []byte(final), "> d030", "No SQLite database here")
 }
 
 func TestBrowserStaysWhenFolderCannotOpen(t *testing.T) {
