@@ -410,3 +410,39 @@ func TestBrowserStaysWhenFolderCannotOpen(t *testing.T) {
 		t.Errorf("browser does not show why the folder cannot be opened in:\n%s", final)
 	}
 }
+
+func TestBrowserKeepsCursorVisibleAfterRefusal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for i := range 100 {
+		if err := os.Mkdir(filepath.Join(home, fmt.Sprintf("d%03d", i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgPath := filepath.Join(t.TempDir(), "esque", "config.json")
+	model, err := tui.New(cfgPath, tui.Deps{})
+	if err != nil {
+		t.Fatalf("tui.New: %v", err)
+	}
+	const height = 20
+	tm := teatest.NewTestModel(t, model, teatest.WithInitialTermSize(100, height))
+	var seen bytes.Buffer
+
+	openBrowser(t, tm, &seen)
+	waitFor(t, tm, &seen, contains("> d000"))
+	for range 12 {
+		tm.Send(key('j'))
+	}
+	waitFor(t, tm, &seen, contains("> d012"))
+
+	tm.Send(key('s'))
+	waitFor(t, tm, &seen, contains("Choose a folder that holds a SQLite database"))
+
+	stop(t, tm)
+
+	final := tm.FinalModel(t).View()
+	if lines := strings.Count(final, "\n") + 1; lines > height {
+		t.Errorf("browser view is %d lines, want at most %d in:\n%s", lines, height, final)
+	}
+	assertShows(t, []byte(final), "> d012")
+}

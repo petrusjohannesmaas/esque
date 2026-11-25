@@ -135,6 +135,7 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 	case "s":
 		if len(s.found.Files) == 0 {
 			s.status = "Choose a folder that holds a SQLite database"
+			s.clampOffset()
 			return s, nil
 		}
 		s.form.inputs[fieldDir].SetValue(s.path)
