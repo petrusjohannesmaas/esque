@@ -36,7 +36,7 @@ func (f Found) Reason() string {
 	if len(f.Unreadable) > 0 {
 		items := make([]string, len(f.Unreadable))
 		for i, u := range f.Unreadable {
-			items[i] = fmt.Sprintf("%s (%s)", u.Name, innerError(u.Err))
+			items[i] = fmt.Sprintf("%s (%s)", u.Name, ErrorText(u.Err))
 		}
 		return "Cannot read " + listUpToThree(items)
 	}
@@ -57,8 +57,8 @@ func listUpToThree(items []string) string {
 	return strings.Join(items[:3], ", ") + fmt.Sprintf(" and %d more", len(items)-3)
 }
 
-// innerError is the text inside a path error, such as "permission denied".
-func innerError(err error) string {
+// ErrorText is the text inside a path error, such as "permission denied".
+func ErrorText(err error) string {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		return pathErr.Err.Error()

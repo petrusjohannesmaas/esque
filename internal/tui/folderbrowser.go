@@ -1,9 +1,7 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -80,7 +78,7 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		s.loading = ""
 		if loaded.err != nil {
-			s.status = "Cannot open " + filepath.Base(loaded.path) + ": " + innerError(loaded.err)
+			s.status = "Cannot open " + filepath.Base(loaded.path) + ": " + sqlitefile.ErrorText(loaded.err)
 			return s, nil
 		}
 		s.path = loaded.path
@@ -166,13 +164,4 @@ func (s *folderBrowser) view() string {
 	}
 	b.WriteString(folderBrowserHints)
 	return b.String()
-}
-
-// innerError is the text inside a path error, such as "permission denied".
-func innerError(err error) string {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
-		return pathErr.Err.Error()
-	}
-	return err.Error()
 }
