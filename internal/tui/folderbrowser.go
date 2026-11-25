@@ -32,12 +32,13 @@ type folderBrowser struct {
 	showHidden bool
 	cursor     int
 	offset     int // first listed folder shown, so the cursor stays on screen
+	height     int // terminal height, so only the folders that fit are listed
 	status     string
 	loading    string
 }
 
 func newFolderBrowser(form *addProject, start string) (*folderBrowser, tea.Cmd) {
-	s := &folderBrowser{form: form, path: start}
+	s := &folderBrowser{form: form, path: start, height: form.m.height}
 	return s, s.load(start)
 }
 
@@ -73,6 +74,11 @@ func (s *folderBrowser) load(path string) tea.Cmd {
 }
 
 func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		s.height = size.Height
+		s.clampOffset()
+		return s, nil
+	}
 	if loaded, ok := msg.(folderLoadedMsg); ok {
 		if loaded.path != s.loading {
 			return s, nil
@@ -80,6 +86,7 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		s.loading = ""
 		if loaded.err != nil {
 			s.status = "Cannot open " + filepath.Base(loaded.path) + ": " + sqlitefile.ErrorText(loaded.err)
+			s.clampOffset()
 			return s, nil
 		}
 		s.path = loaded.path
@@ -87,6 +94,7 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		s.found = loaded.found
 		s.cursor = 0
 		s.status = ""
+		s.clampOffset()
 		return s, nil
 	}
 	key, ok := msg.(tea.KeyMsg)
@@ -109,9 +117,13 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		if len(dirs) == 0 {
 			return s, nil
 		}
-		return s, s.load(filepath.Join(s.path, dirs[s.cursor]))
+		cmd := s.load(filepath.Join(s.path, dirs[s.cursor]))
+		s.clampOffset()
+		return s, cmd
 	case "backspace", "left", "h":
-		return s, s.load(filepath.Dir(s.path))
+		cmd := s.load(filepath.Dir(s.path))
+		s.clampOffset()
+		return s, cmd
 	case ".":
 		s.showHidden = !s.showHidden
 		if s.cursor > len(s.visible())-1 {
@@ -128,6 +140,7 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		s.form.inputs[fieldDir].SetValue(s.path)
 		return s.form, nil
 	}
+	s.clampOffset()
 	return s, nil
 }
 
@@ -146,7 +159,27 @@ func (s *folderBrowser) visible() []string {
 
 func (s *folderBrowser) view() string {
 	header := s.path + "\n\n"
+	footer := s.footer()
 
+	// The renderer drops the top lines of a view taller than the terminal,
+	// so list only the folders that fit between the header and the footer.
+	dirs := s.visible()
+	first, last := 0, len(dirs)
+	if rows := s.rows(); rows > 0 {
+		first = min(s.offset, len(dirs))
+		last = min(s.offset+rows, len(dirs))
+	}
+
+	var b strings.Builder
+	b.WriteString(header)
+	for i := first; i < last; i++ {
+		fmt.Fprintf(&b, "%s %s\n", cursorMark(i == s.cursor), dirs[i])
+	}
+	b.WriteString(footer)
+	return b.String()
+}
+
+func (s *folderBrowser) footer() string {
 	var footer strings.Builder
 	footer.WriteString("\n")
 	switch {
@@ -161,23 +194,25 @@ func (s *folderBrowser) view() string {
 		fmt.Fprintf(&footer, "%s\n", s.status)
 	}
 	footer.WriteString(folderBrowserHints)
+	return footer.String()
+}
 
-	// The renderer drops the top lines of a view taller than the terminal,
-	// so list only the folders that fit between the header and the footer.
-	dirs := s.visible()
-	first, last := 0, len(dirs)
-	if height := s.form.m.height; height > 0 {
-		rows := max(height-1-strings.Count(header, "\n")-strings.Count(footer.String(), "\n"), 1)
-		s.offset = min(s.offset, s.cursor)
-		s.offset = max(s.offset, s.cursor-rows+1, 0)
-		first, last = s.offset, min(s.offset+rows, len(dirs))
+// rows returns how many folders fit between the path at the top and the
+// details below the list, or 0 before the terminal size is known.
+func (s *folderBrowser) rows() int {
+	if s.height <= 0 {
+		return 0
 	}
+	return max(s.height-1-strings.Count(s.path+"\n\n", "\n")-strings.Count(s.footer(), "\n"), 1)
+}
 
-	var b strings.Builder
-	b.WriteString(header)
-	for i := first; i < last; i++ {
-		fmt.Fprintf(&b, "%s %s\n", cursorMark(i == s.cursor), dirs[i])
+// clampOffset keeps the cursor on screen after the cursor, the folder or the
+// terminal size changes.
+func (s *folderBrowser) clampOffset() {
+	rows := s.rows()
+	if rows == 0 {
+		return
 	}
-	b.WriteString(footer.String())
-	return b.String()
+	s.offset = min(s.offset, s.cursor)
+	s.offset = max(s.offset, s.cursor-rows+1, 0)
 }
