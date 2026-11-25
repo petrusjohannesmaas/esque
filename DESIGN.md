@@ -7,11 +7,11 @@ Esque is one Go binary with a Bubble Tea terminal interface. It backs up the SQL
 All packages live under `internal/`, and `main.go` at the root wires them together.
 
 - `config` loads and saves the project list. A project has a name, a directory, one database file name in that directory, a passphrase and an optional S3 setup. Names are unique.
-- `sqlitefile` finds SQLite files in a directory by their 16-byte file header, takes a snapshot of a live database with SQLite's online backup call (`modernc.org/sqlite`, `NewBackup` through `sql.Conn.Raw`), and runs `PRAGMA integrity_check` on a file.
+- `sqlitefile` finds SQLite files in a directory by their 16-byte file header, takes a snapshot of a live database with SQLite's online backup call (`modernc.org/sqlite`, `NewBackup` through `sql.Conn.Raw`), and runs `PRAGMA integrity_check` on a file. `Find` returns a `Found` value: the readable databases, the empty files with a SQLite name (`.sqlite`, `.sqlite3`, `.db`, `.db3`) and the files it could not open, with the reason for each. It skips unreadable files instead of failing. `Found.Reason()` is the one message, used by every screen, that says why a folder has no usable database, naming at most three files followed by "and N more".
 - `crypt` encrypts and decrypts in the `openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000` format: the `Salted__` header, an 8-byte salt, PBKDF2-HMAC-SHA256 with 100000 iterations for the key and IV, and PKCS#7 padding.
 - `remote` is the S3 port. `remote.Store` has Put, Exists, List and Get, with keys relative to the project's prefix. The production adapter uses `minio-go`. It turns S3 errors into `remote.ErrAccessDenied`, `remote.ErrUnreachable` and `remote.ErrNotFound`. `remote/remotetest` holds the in-memory adapter and the contract suite that both adapters run.
 - `backup` runs the pipelines. Backup goes from snapshot to encryption to upload as `<name>.sqlite.enc`. List returns backups newest first. Restore goes from download to decryption to the integrity check, then writes `<name>.sqlite` into a chosen folder. It works on temporary files and removes them on any failure, so a failed backup uploads nothing and a failed restore writes nothing.
-- `tui` holds the Bubble Tea models: main menu, add project, project view, S3 form, backup, list and restore. It takes the config path, a function that opens a `remote.Store` from an S3 setup, and a clock.
+- `tui` holds the Bubble Tea models: main menu, add project, folder browser, project view, S3 form, backup, list and restore. The folder browser (`folderBrowser`) opens from the Add project form with ctrl+o. It lists folders only, follows symbolic links to folders, sorts by name ignoring case, hides names starting with `.` until `.` is pressed, and reads each folder in a background command. It takes the config path, a function that opens a `remote.Store` from an S3 setup, and a clock.
 
 ## Data
 
@@ -29,6 +29,7 @@ An endpoint without a scheme means https.
 
 - Esque never opens the live database for writing. Snapshots read it through the backup call, and restores write a new file only.
 - A project name and a backup name use only letters, digits, `-`, `_` and `.`, and are not empty. The default is `<project>-YYYY-MM-DD_HH-MM-SS` in local time. Esque refuses a name that already exists under the prefix.
+- A typed project directory expands `~` and `~/` to the home folder, and a relative path resolves from the folder Esque was started in. The config stores the cleaned absolute path, without resolving symbolic links. (25 November 2026, #11)
 - A restore refuses to overwrite an existing file in the target folder.
 - Only `.sqlite.enc` objects directly under the prefix count as backups.
 - The `tui` screens change the config only through `Model.change`, which saves a copy and keeps it only when the save succeeds, so memory never gets ahead of the file. (25 November 2026, #1)

@@ -8,5 +8,10 @@ OUT OF SCOPE
 - 25 November 2026 | #1 | A shared list of S3 sources and a default S3 location. | Dropped, each project has its own S3 setup.
 - 25 November 2026 | #1 | Changing a project's passphrase after creation. | Older backups would still need the old one.
 - 25 November 2026 | #1 | Replacing the live database when restoring. | Restores write a new file only.
+- 25 November 2026 | #11 | Creating, renaming or deleting folders from the folder browser. | Needs its own issue.
+- 25 November 2026 | #11 | Changing the folder or database file of an existing project. | Remove and add the project again.
+- 25 November 2026 | #11 | Accepting an empty database file as a project. | Add the project once the app has written to it.
+- 25 November 2026 | #11 | A folder browser anywhere other than the Add project form, such as the restore folder. | Needs its own issue.
+- 25 November 2026 | #11 | Expanding ~user paths. | Only ~ and ~/ are expanded.
 DECISIONS
 NOTES
