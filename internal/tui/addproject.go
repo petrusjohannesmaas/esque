@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -71,8 +73,19 @@ func (s *addProject) focusField(i int) tea.Cmd {
 
 func (s *addProject) submit() (screen, tea.Cmd) {
 	name := strings.TrimSpace(s.inputs[fieldName].Value())
-	dir := strings.TrimSpace(s.inputs[fieldDir].Value())
+	typed := strings.TrimSpace(s.inputs[fieldDir].Value())
 	passphrase := s.inputs[fieldPassphrase].Value()
+
+	// An empty field keeps the error Find already returns for it.
+	dir := typed
+	if typed != "" {
+		var err error
+		dir, err = expandDir(typed)
+		if err != nil {
+			s.status = err.Error()
+			return s, nil
+		}
+	}
 
 	found, err := sqlitefile.Find(dir)
 	if err != nil {
@@ -107,6 +120,23 @@ func (s *addProject) view() string {
 	}
 	b.WriteString("\ntab next • enter save • esc cancel\n")
 	return b.String()
+}
+
+// expandDir turns a typed folder into the absolute path the config stores.
+// "~" and "~/rest" start at the home folder, and anything else resolves from
+// the folder Esque was started in. Symbolic links are left alone.
+func expandDir(typed string) (string, error) {
+	if typed == "~" {
+		return os.UserHomeDir()
+	}
+	if rest, ok := strings.CutPrefix(typed, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, rest), nil
+	}
+	return filepath.Abs(typed)
 }
 
 // picker asks which SQLite file in the directory the project uses.
