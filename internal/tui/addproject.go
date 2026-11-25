@@ -50,6 +50,8 @@ func (s *addProject) update(msg tea.Msg) (screen, tea.Cmd) {
 			return s, s.focusField((s.focus + 1) % fieldCount)
 		case "shift+tab":
 			return s, s.focusField((s.focus + fieldCount - 1) % fieldCount)
+		case "ctrl+o":
+			return s.openBrowser()
 		case "enter":
 			return s.submit()
 		}
@@ -69,6 +71,28 @@ func (s *addProject) focusField(i int) tea.Cmd {
 		}
 	}
 	return textinput.Blink
+}
+
+// openBrowser starts the folder browser in the typed folder when that is an
+// existing folder, and otherwise in the home folder.
+func (s *addProject) openBrowser() (screen, tea.Cmd) {
+	start := ""
+	if typed := strings.TrimSpace(s.inputs[fieldDir].Value()); typed != "" {
+		if dir, err := expandDir(typed); err == nil {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				start = dir
+			}
+		}
+	}
+	if start == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			s.status = err.Error()
+			return s, nil
+		}
+		start = home
+	}
+	return newFolderBrowser(s, start)
 }
 
 func (s *addProject) submit() (screen, tea.Cmd) {
@@ -118,7 +142,7 @@ func (s *addProject) view() string {
 	if s.status != "" {
 		fmt.Fprintf(&b, "\n%s\n", s.status)
 	}
-	b.WriteString("\ntab next • enter save • esc cancel\n")
+	b.WriteString("\ntab next • ctrl+o browse • enter save • esc cancel\n")
 	return b.String()
 }
 
