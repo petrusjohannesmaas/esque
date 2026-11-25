@@ -790,7 +790,7 @@ func TestAddProjectWithNoSQLiteFile(t *testing.T) {
 	waitFor(t, tm, &seen, contains("Add project"))
 	addProject(t, tm, &seen, dir, "s3cret")
 	waitFor(t, tm, &seen, func(b []byte) bool {
-		return bytes.Contains(b, []byte("No SQLite database found in "+dir)) ||
+		return bytes.Contains(b, []byte(dir+": No SQLite database here")) ||
 			bytes.Contains(b, []byte("> blog"))
 	})
 
@@ -803,7 +803,7 @@ func TestAddProjectWithNoSQLiteFile(t *testing.T) {
 	if len(cfg.Projects) != 0 {
 		t.Errorf("config has %d projects, want none", len(cfg.Projects))
 	}
-	if !bytes.Contains(seen.Bytes(), []byte("No SQLite database found in "+dir)) {
+	if !bytes.Contains(seen.Bytes(), []byte(dir+": No SQLite database here")) {
 		t.Errorf("output does not show the missing database message")
 	}
 }

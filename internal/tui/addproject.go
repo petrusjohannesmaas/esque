@@ -74,20 +74,20 @@ func (s *addProject) submit() (screen, tea.Cmd) {
 	dir := strings.TrimSpace(s.inputs[fieldDir].Value())
 	passphrase := s.inputs[fieldPassphrase].Value()
 
-	files, err := sqlitefile.Find(dir)
+	found, err := sqlitefile.Find(dir)
 	if err != nil {
 		s.status = err.Error()
 		return s, nil
 	}
-	if len(files) == 0 {
-		s.status = "No SQLite database found in " + dir
+	if len(found.Files) == 0 {
+		s.status = dir + ": " + found.Reason()
 		return s, nil
 	}
 	p := config.Project{Name: name, Dir: dir, Passphrase: passphrase}
-	if len(files) > 1 {
-		return newPicker(s, p, files), nil
+	if len(found.Files) > 1 {
+		return newPicker(s, p, found.Files), nil
 	}
-	p.DB = files[0]
+	p.DB = found.Files[0]
 	if err := s.m.addProject(p); err != nil {
 		s.status = err.Error()
 		return s, nil
