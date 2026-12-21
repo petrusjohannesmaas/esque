@@ -20,7 +20,7 @@ go install github.com/petrusjohannesmaas/esque@latest
 esque
 ```
 
-esque takes no flags. Press `a` on the projects screen to add a project, then type a name, the directory that holds the database and a passphrase. esque finds SQLite files in the directory by their file header. Open a project with enter to reach these actions:
+esque takes no flags. Press `a` on the projects screen to add a project, then type a name, the directory that holds the database and a passphrase. esque finds SQLite files in the directory by their file header. Instead of typing the directory, press ctrl+o to browse to it: enter opens a folder, backspace goes to the parent, `.` shows hidden folders, `s` selects the folder and esc goes back. A typed path may start with `~/` or be relative. Open a project with enter to reach these actions:
 
 | Command | Description |
 | --- | --- |

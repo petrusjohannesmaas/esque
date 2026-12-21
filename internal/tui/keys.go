@@ -11,6 +11,9 @@ func bind(label, desc string, keys ...string) key.Binding {
 type keyMap struct {
 	short []key.Binding
 	full  [][]key.Binding
+	// rows, when set, replaces short and full: the footer draws one line per
+	// row, so a screen with many keys shows all of them and has no "?" toggle.
+	rows [][]key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding { return k.short }
@@ -63,11 +66,21 @@ var dialogKeys = struct{ Yes, No, Enter key.Binding }{
 }
 
 // Forms: S3 setup, add project, rename.
-var formKeys = struct{ Next, Prev, Save, Test key.Binding }{
+var formKeys = struct{ Next, Prev, Save, Test, Browse key.Binding }{
 	Next: bind("tab", "next", "tab", "down"),
 	Prev: bind("shift+tab", "prev", "shift+tab", "up"),
 	Save: bind("enter", "save", "enter"),
 	Test: bind("ctrl+t", "test", "ctrl+t"),
+	// ctrl+o is free in the text input, so it never types into a field.
+	Browse: bind("ctrl+o", "browse", "ctrl+o"),
+}
+
+// Folder browser.
+var browserKeys = struct{ Open, Parent, Hidden, Select key.Binding }{
+	Open:   bind("enter", "open", "enter"),
+	Parent: bind("backspace", "parent", "backspace", "left", "h"),
+	Hidden: bind(".", "hidden", "."),
+	Select: bind("s", "select", "s"),
 }
 
 // Backup and restore.

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -46,7 +48,10 @@ func (s *addProject) crumbs() []string { return []string{"Projects", "Add projec
 func (s *addProject) typing() bool { return true }
 
 func (s *addProject) keys() keyMap {
-	return keyMap{short: []key.Binding{formKeys.Next, formKeys.Prev, formKeys.Save, keyCancel}}
+	return keyMap{rows: [][]key.Binding{
+		{formKeys.Next, formKeys.Prev, formKeys.Browse},
+		{formKeys.Save, keyCancel},
+	}}
 }
 
 func (s *addProject) update(msg tea.Msg) (screen, tea.Cmd) {
@@ -58,6 +63,8 @@ func (s *addProject) update(msg tea.Msg) (screen, tea.Cmd) {
 			return s, s.form.next()
 		case key.Matches(k, formKeys.Prev):
 			return s, s.form.prev()
+		case key.Matches(k, formKeys.Browse):
+			return s.openBrowser()
 		case key.Matches(k, formKeys.Save):
 			return s.submit()
 		}
@@ -65,30 +72,64 @@ func (s *addProject) update(msg tea.Msg) (screen, tea.Cmd) {
 	return s, s.form.updateFocused(msg)
 }
 
+// openBrowser starts the folder browser in the typed folder when that is an
+// existing folder, and otherwise in the home folder.
+func (s *addProject) openBrowser() (screen, tea.Cmd) {
+	start := ""
+	if typed := s.form.fields[fieldDir].value(); typed != "" {
+		if dir, err := expandDir(typed); err == nil {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				start = dir
+			}
+		}
+	}
+	if start == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			s.status = err.Error()
+			return s, nil
+		}
+		start = home
+	}
+	return newFolderBrowser(s, start), nil
+}
+
 func (s *addProject) submit() (screen, tea.Cmd) {
 	f := s.form.fields
 	name := f[fieldName].value()
-	dir := f[fieldDir].value()
+	typed := f[fieldDir].value()
 	passphrase := f[fieldPassphrase].input.Value()
 	s.status = ""
 	s.form.clearErrors()
 
-	files, err := sqlitefile.Find(dir)
+	// An empty field keeps the error Find already returns for it.
+	dir := typed
+	if typed != "" {
+		var err error
+		dir, err = expandDir(typed)
+		if err != nil {
+			f[fieldDir].err = err.Error()
+			_, cmd := s.form.focusFirstError()
+			return s, cmd
+		}
+	}
+
+	found, err := sqlitefile.Find(dir)
 	if err != nil {
 		f[fieldDir].err = err.Error()
 		_, cmd := s.form.focusFirstError()
 		return s, cmd
 	}
-	if len(files) == 0 {
-		f[fieldDir].err = "No SQLite database found in " + dir
+	if len(found.Files) == 0 {
+		f[fieldDir].err = dir + ": " + found.Reason()
 		_, cmd := s.form.focusFirstError()
 		return s, cmd
 	}
 	p := config.Project{Name: name, Dir: dir, Passphrase: passphrase}
-	if len(files) > 1 {
-		return newPicker(s, p, files), nil
+	if len(found.Files) > 1 {
+		return newPicker(s, p, found.Files), nil
 	}
-	p.DB = files[0]
+	p.DB = found.Files[0]
 	if err := s.m.addProject(p); err != nil {
 		s.status = err.Error()
 		return s, nil
@@ -108,6 +149,23 @@ func (s *addProject) view() string {
 		out += "\n\n" + status
 	}
 	return out
+}
+
+// expandDir turns a typed folder into the absolute path the config stores.
+// "~" and "~/rest" start at the home folder, and anything else resolves from
+// the folder Esque was started in. Symbolic links are left alone.
+func expandDir(typed string) (string, error) {
+	if typed == "~" {
+		return os.UserHomeDir()
+	}
+	if rest, ok := strings.CutPrefix(typed, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, rest), nil
+	}
+	return filepath.Abs(typed)
 }
 
 // picker asks which SQLite file in the directory the project uses.

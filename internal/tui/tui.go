@@ -94,7 +94,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key.Matches(msg, keyForceQuit) {
 			return m, tea.Quit
 		}
-		if !m.screen.typing() && key.Matches(msg, keyHelpMore) {
+		if !m.screen.typing() && m.screen.keys().rows == nil && key.Matches(msg, keyHelpMore) {
 			m.help.ShowAll = !m.help.ShowAll
 			m.resize()
 			return m, nil
@@ -144,7 +144,7 @@ func (m *Model) contentSize() (int, int) {
 	_, h := m.frameSize()
 	inner := m.innerWidth()
 	m.help.Width = inner
-	footer := lipgloss.Height(m.help.View(m.keyMap()))
+	footer := lipgloss.Height(m.footer())
 	// Border (2), header (1), gap under the header (1), rule (1), footer.
 	return inner, max(h-2-1-1-1-footer, 3)
 }
@@ -152,7 +152,7 @@ func (m *Model) contentSize() (int, int) {
 // keyMap adds the help toggle to the current screen's bindings.
 func (m *Model) keyMap() keyMap {
 	k := m.screen.keys()
-	if m.screen.typing() {
+	if m.screen.typing() || k.rows != nil {
 		return k
 	}
 	toggle := keyHelpMore
@@ -163,6 +163,19 @@ func (m *Model) keyMap() keyMap {
 		short: append(append([]key.Binding{}, k.short...), toggle),
 		full:  append(k.FullHelp(), []key.Binding{toggle, keyForceQuit}),
 	}
+}
+
+// footer renders the key hints.
+func (m *Model) footer() string {
+	k := m.keyMap()
+	if k.rows == nil {
+		return m.help.View(k)
+	}
+	lines := make([]string, len(k.rows))
+	for i, row := range k.rows {
+		lines[i] = m.help.ShortHelpView(row)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) View() string {
@@ -180,7 +193,7 @@ func (m *Model) View() string {
 		"",
 		content,
 		rule(inner),
-		m.help.View(m.keyMap()),
+		m.footer(),
 	)
 	frame := frameStyle.Width(frameW - 2).Height(frameH - 2).Render(body)
 	if m.width > frameW || m.height > frameH {
