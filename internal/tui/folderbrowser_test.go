@@ -49,10 +49,20 @@ func stop(t *testing.T, tm *teatest.TestModel) {
 func assertShows(t *testing.T, frame []byte, texts ...string) {
 	t.Helper()
 	for _, text := range texts {
-		if !bytes.Contains(frame, []byte(text)) {
+		if !has(frame, text) {
 			t.Errorf("screen does not show %q in:\n%s", text, frame)
 		}
 	}
+}
+
+// pathOnTop reports whether the frame shows path between the header and the
+// first folder row.
+func pathOnTop(view, path string) bool {
+	screen := flat([]byte(view))
+	crumb := bytes.Index(screen, []byte("›Folder"))
+	at := bytes.Index(screen, flat([]byte(path)))
+	row := bytes.Index(screen, []byte("▸"))
+	return crumb >= 0 && crumb < at && (row < 0 || at < row)
 }
 
 func TestBrowserOpensInTypedFolder(t *testing.T) {
@@ -62,16 +72,16 @@ func TestBrowserOpensInTypedFolder(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "alpha"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	tm.Send(key('a'))
-	waitFor(t, tm, &seen, contains("ctrl+o browse"))
+	waitFor(t, tm, &seen, contains("[ctrl+o] browse"))
 	tm.Send(special(tea.KeyTab))
 	tm.Type(dir)
 	tm.Send(special(tea.KeyCtrlO))
 	frame := capture(t, tm, &seen, contains("alpha"))
-	assertShows(t, frame, dir, "enter open", "backspace parent", ". hidden", "s select", "esc back")
+	assertShows(t, frame, dir, "[enter] open", "[backspace] parent", "[.] hidden", "[s] select", "[esc] back")
 
 	stop(t, tm)
 }
@@ -82,7 +92,7 @@ func TestBrowserOpensInHomeWhenTypedIsNotAFolder(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "Code"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	tm.Send(key('a'))
@@ -104,11 +114,11 @@ func TestBrowserEntersAndLeavesFolders(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(code, "Testeroo"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
-	waitFor(t, tm, &seen, contains("> Code"))
+	waitFor(t, tm, &seen, contains("▸ Code"))
 	tm.Send(special(tea.KeyEnter))
 	frame := capture(t, tm, &seen, contains("Testeroo"))
 	assertShows(t, frame, code)
@@ -116,7 +126,7 @@ func TestBrowserEntersAndLeavesFolders(t *testing.T) {
 	backToHome := func() []byte {
 		t.Helper()
 		return capture(t, tm, &seen, func(b []byte) bool {
-			return bytes.Contains(b, []byte(home)) && !bytes.Contains(b, []byte("Testeroo"))
+			return has(b, home) && !has(b, "Testeroo")
 		})
 	}
 
@@ -166,33 +176,33 @@ func TestBrowserShowsWhatItFound(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(secret, 0o600) })
 
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
-	waitFor(t, tm, &seen, contains("> empty"))
+	waitFor(t, tm, &seen, contains("▸ empty"))
 
 	// full holds a readable database.
 	tm.Send(special(tea.KeyDown))
-	waitFor(t, tm, &seen, contains("> full"))
+	waitFor(t, tm, &seen, contains("▸ full"))
 	tm.Send(special(tea.KeyEnter))
 	frame := capture(t, tm, &seen, contains("app.db"))
 	assertShows(t, frame, full)
 
 	tm.Send(special(tea.KeyBackspace))
-	waitFor(t, tm, &seen, contains("> empty"))
+	waitFor(t, tm, &seen, contains("▸ empty"))
 
 	// none holds only a text file.
 	for range 3 {
 		tm.Send(special(tea.KeyDown))
 	}
-	waitFor(t, tm, &seen, contains("> none"))
+	waitFor(t, tm, &seen, contains("▸ none"))
 	tm.Send(special(tea.KeyEnter))
 	frame = capture(t, tm, &seen, contains(none))
 	assertShows(t, frame, "No SQLite database here")
 
 	tm.Send(special(tea.KeyBackspace))
-	waitFor(t, tm, &seen, contains("> empty"))
+	waitFor(t, tm, &seen, contains("▸ empty"))
 
 	// empty holds a 0-byte SQLite file.
 	tm.Send(special(tea.KeyEnter))
@@ -205,13 +215,13 @@ func TestBrowserShowsWhatItFound(t *testing.T) {
 	}
 
 	tm.Send(special(tea.KeyBackspace))
-	waitFor(t, tm, &seen, contains("> empty"))
+	waitFor(t, tm, &seen, contains("▸ empty"))
 
 	// locked holds a database Esque cannot read.
 	for range 2 {
 		tm.Send(special(tea.KeyDown))
 	}
-	waitFor(t, tm, &seen, contains("> locked"))
+	waitFor(t, tm, &seen, contains("▸ locked"))
 	tm.Send(special(tea.KeyEnter))
 	frame = capture(t, tm, &seen, contains(locked))
 	assertShows(t, frame, "Cannot read a.db (permission denied)")
@@ -227,7 +237,7 @@ func TestBrowserSelectsFolderWithDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	createSQLite(t, dir, "app.db")
-	tm, cfgPath := newWideApp(t)
+	tm, cfgPath := newApp(t)
 	var seen bytes.Buffer
 
 	tm.Send(key('a'))
@@ -237,14 +247,14 @@ func TestBrowserSelectsFolderWithDatabase(t *testing.T) {
 	tm.Send(special(tea.KeyTab))
 	tm.Type("s3cret")
 	tm.Send(special(tea.KeyCtrlO))
-	waitFor(t, tm, &seen, contains("> blog"))
+	waitFor(t, tm, &seen, contains("▸ blog"))
 	tm.Send(special(tea.KeyEnter))
 	waitFor(t, tm, &seen, contains("app.db"))
 	tm.Send(key('s'))
 	frame := capture(t, tm, &seen, contains(dir))
 	assertShows(t, frame, "Passphrase")
 	tm.Send(special(tea.KeyEnter))
-	waitFor(t, tm, &seen, contains("> blog"))
+	waitFor(t, tm, &seen, contains("▸ blog"))
 
 	stop(t, tm)
 
@@ -263,16 +273,20 @@ func TestBrowserRefusesFolderWithoutDatabase(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "work"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
-	waitFor(t, tm, &seen, contains("> work"))
+	waitFor(t, tm, &seen, contains("▸ work"))
 	tm.Send(key('s'))
-	frame := capture(t, tm, &seen, contains("Choose a folder that holds a SQLite database"))
-	assertShows(t, frame, "s select", "esc back")
+	waitFor(t, tm, &seen, contains("Choose a folder that holds a SQLite database"))
 
 	stop(t, tm)
+
+	// The renderer only redraws changed lines, so the hints are read from the
+	// whole frame.
+	assertShows(t, []byte(tm.FinalModel(t).View()),
+		"Choose a folder that holds a SQLite database", "[s] select", "[esc] back")
 }
 
 func TestBrowserEscKeepsDirectory(t *testing.T) {
@@ -281,7 +295,7 @@ func TestBrowserEscKeepsDirectory(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	tm.Send(key('a'))
@@ -289,7 +303,7 @@ func TestBrowserEscKeepsDirectory(t *testing.T) {
 	tm.Send(special(tea.KeyTab))
 	tm.Type("/srv/typed")
 	tm.Send(special(tea.KeyCtrlO))
-	waitFor(t, tm, &seen, contains("> sub"))
+	waitFor(t, tm, &seen, contains("▸ sub"))
 	tm.Send(special(tea.KeyEnter))
 	waitFor(t, tm, &seen, contains(filepath.Join(home, "sub")))
 
@@ -300,7 +314,7 @@ func TestBrowserEscKeepsDirectory(t *testing.T) {
 	tm.Send(special(tea.KeyEnter))
 	frame = capture(t, tm, &seen, contains("open /srv/typed"))
 	assertShows(t, frame, "/srv/typed")
-	if bytes.Contains(frame, []byte(filepath.Join(home, "sub"))) {
+	if has(frame, filepath.Join(home, "sub")) {
 		t.Errorf("form saved the browsed folder instead of the typed one in:\n%s", frame)
 	}
 
@@ -315,13 +329,13 @@ func TestBrowserTogglesHiddenFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
 	frame := capture(t, tm, &seen, contains("Code"))
 	assertShows(t, frame, home)
-	if bytes.Contains(frame, []byte(".local")) {
+	if has(frame, ".local") {
 		t.Errorf("hidden folder is listed before . was pressed in:\n%s", frame)
 	}
 
@@ -330,13 +344,13 @@ func TestBrowserTogglesHiddenFolders(t *testing.T) {
 
 	tm.Send(key('.'))
 	capture(t, tm, &seen, func(b []byte) bool {
-		return bytes.Contains(b, []byte("> Code")) && !bytes.Contains(b, []byte(".local"))
+		return has(b, "▸ Code") && !has(b, ".local")
 	})
 
 	stop(t, tm)
 
 	final := tm.FinalModel(t).View()
-	if strings.Contains(final, ".local") {
+	if has([]byte(final), ".local") {
 		t.Errorf("hidden folder is listed after . was pressed twice in:\n%s", final)
 	}
 }
@@ -359,11 +373,11 @@ func TestBrowserScrollsLargeFolder(t *testing.T) {
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
-	waitFor(t, tm, &seen, contains("> d000"))
+	waitFor(t, tm, &seen, contains("▸ d000"))
 	for range 30 {
 		tm.Send(key('j'))
 	}
-	waitFor(t, tm, &seen, contains("> d030"))
+	waitFor(t, tm, &seen, contains("▸ d030"))
 
 	stop(t, tm)
 
@@ -371,10 +385,10 @@ func TestBrowserScrollsLargeFolder(t *testing.T) {
 	if lines := strings.Count(final, "\n") + 1; lines > height {
 		t.Errorf("browser view is %d lines, want at most %d in:\n%s", lines, height, final)
 	}
-	if !strings.HasPrefix(final, home+"\n") {
+	if !pathOnTop(final, home) {
 		t.Errorf("browser does not show the path %q at the top in:\n%s", home, final)
 	}
-	assertShows(t, []byte(final), "> d030", "No SQLite database here")
+	assertShows(t, []byte(final), "▸ d030", "No SQLite database here")
 }
 
 func TestBrowserStaysWhenFolderCannotOpen(t *testing.T) {
@@ -392,21 +406,21 @@ func TestBrowserStaysWhenFolderCannotOpen(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o700) })
 
-	tm, _ := newWideApp(t)
+	tm, _ := newApp(t)
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
-	waitFor(t, tm, &seen, contains("> locked"))
+	waitFor(t, tm, &seen, contains("▸ locked"))
 	tm.Send(special(tea.KeyEnter))
 	waitFor(t, tm, &seen, contains("Cannot open locked: permission denied"))
 
 	stop(t, tm)
 
 	final := tm.FinalModel(t).View()
-	if !strings.HasPrefix(final, home+"\n") {
+	if !pathOnTop(final, home) {
 		t.Errorf("browser left %q, want the path at the top to stay %q in:\n%s", home, home, final)
 	}
-	if !strings.Contains(final, "Cannot open locked: permission denied") {
+	if !has([]byte(final), "Cannot open locked: permission denied") {
 		t.Errorf("browser does not show why the folder cannot be opened in:\n%s", final)
 	}
 }
@@ -429,11 +443,11 @@ func TestBrowserKeepsCursorVisibleAfterRefusal(t *testing.T) {
 	var seen bytes.Buffer
 
 	openBrowser(t, tm, &seen)
-	waitFor(t, tm, &seen, contains("> d000"))
+	waitFor(t, tm, &seen, contains("▸ d000"))
 	for range 12 {
 		tm.Send(key('j'))
 	}
-	waitFor(t, tm, &seen, contains("> d012"))
+	waitFor(t, tm, &seen, contains("▸ d012"))
 
 	tm.Send(key('s'))
 	waitFor(t, tm, &seen, contains("Choose a folder that holds a SQLite database"))
@@ -444,5 +458,5 @@ func TestBrowserKeepsCursorVisibleAfterRefusal(t *testing.T) {
 	if lines := strings.Count(final, "\n") + 1; lines > height {
 		t.Errorf("browser view is %d lines, want at most %d in:\n%s", lines, height, final)
 	}
-	assertShows(t, []byte(final), "> d012")
+	assertShows(t, []byte(final), "▸ d012")
 }

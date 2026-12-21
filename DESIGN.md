@@ -11,7 +11,7 @@ All packages live under `internal/`, and `main.go` at the root wires them togeth
 - `crypt` encrypts and decrypts in the `openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000` format: the `Salted__` header, an 8-byte salt, PBKDF2-HMAC-SHA256 with 100000 iterations for the key and IV, and PKCS#7 padding.
 - `remote` is the S3 port. `remote.Store` has Put, Exists, List and Get, with keys relative to the project's prefix. The production adapter uses `minio-go`. It turns S3 errors into `remote.ErrAccessDenied`, `remote.ErrUnreachable` and `remote.ErrNotFound`. `remote/remotetest` holds the in-memory adapter and the contract suite that both adapters run.
 - `backup` runs the pipelines. Backup goes from snapshot to encryption to upload as `<name>.sqlite.enc`. List returns backups newest first. Restore goes from download to decryption to the integrity check, then writes `<name>.sqlite` into a chosen folder. It works on temporary files and removes them on any failure, so a failed backup uploads nothing and a failed restore writes nothing.
-- `tui` holds the Bubble Tea models: main menu, add project, folder browser, project view, S3 form, backup, list and restore. The folder browser (`folderBrowser`) opens from the Add project form with ctrl+o. It lists folders only, follows symbolic links to folders, sorts by name ignoring case, hides names starting with `.` until `.` is pressed, and reads each folder in a background command. It takes the config path, a function that opens a `remote.Store` from an S3 setup, and a clock.
+- `tui` holds the Bubble Tea models. The root model in `tui.go` draws one rounded frame (at most 72 by 28 cells, centred) with a header, a breadcrumb and a help footer, and routes to one screen at a time: projects, project menu, add project, folder browser, S3 form, rename, reveal passphrase, backup, and the backup list with restore. `styles.go` holds the palette, as light and dark colour pairs, and turns colour off when `NO_COLOR` is set. `keys.go` defines every key binding once, and the footer draws its hints from them with `bubbles/help`. A screen with more hints than fit on one line, such as add project and the folder browser, lists them in rows. The folder browser (`folderBrowser`) opens from the Add project form with ctrl+o. It lists folders only, follows symbolic links to folders, sorts by name ignoring case, hides names starting with `.` until `.` is pressed, and reads each folder in a background command. The projects screen and the S3 connection test read backup lists through `backup.List`, so they only read. The package takes the config path, a function that opens a `remote.Store` from an S3 setup, and a clock.
 
 ## Data
 
@@ -40,3 +40,22 @@ An endpoint without a scheme means https.
 - The minio adapter runs the `remotetest` contract suite against `gofakes3` in an `httptest` server.
 - One test: `go test ./internal/<pkg> -run TestName`
 - All suites, through the queue: `test-queue submit light 'go mod download && go vet ./... && go test ./...'`
+
+### Testing against Garage
+
+Garage v2.6.0 is the real S3 service Esque has been tested with (25 November 2026, #15). `deploy/garage.yaml` runs it in the `esque` namespace in k3s: one node, replication factor 1, a 1 GiB volume and region `garage`. The RPC secret comes from the `garage-rpc` Secret, so the manifest holds no secrets. Set it up once:
+
+```bash
+kubectl create namespace esque
+kubectl -n esque create secret generic garage-rpc --from-literal=secret="$(openssl rand -hex 32)"
+kubectl apply -f deploy/garage.yaml
+kubectl -n esque rollout status deploy/garage
+g="kubectl -n esque exec deploy/garage -- /garage"
+$g layout assign -z dc1 -c 1G "$($g node id -q | cut -d@ -f1)"
+$g layout apply --version 1
+$g bucket create esque-backups
+$g key create esque-key          # prints the key ID and secret key
+$g bucket allow --read --write --owner esque-backups --key esque-key
+```
+
+Reach it with `kubectl -n esque port-forward svc/garage 8117:3900 --address 127.0.0.1` (port 8117 is esque's in `dev-port`). A port-forward ends with its pod, so start it again after the pod is replaced. Run Esque with `XDG_CONFIG_HOME` set to a spare folder so the test project stays out of the real config, and give the project endpoint `http://127.0.0.1:8117`, region `garage`, bucket `esque-backups` and the key from `garage key create`. `kubectl delete namespace esque` removes Garage and its data.

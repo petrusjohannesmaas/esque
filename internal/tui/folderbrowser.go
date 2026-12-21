@@ -1,18 +1,17 @@
 package tui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/petrusjohannesmaas/esque/internal/sqlitefile"
 )
-
-const folderBrowserHints = "\nup/down move • enter open • backspace parent • . hidden • s select • esc back\n"
 
 // folderLoadedMsg carries the result of reading a folder.
 type folderLoadedMsg struct {
@@ -32,14 +31,32 @@ type folderBrowser struct {
 	showHidden bool
 	cursor     int
 	offset     int // first listed folder shown, so the cursor stays on screen
-	height     int // terminal height, so only the folders that fit are listed
+	width      int
+	height     int // room for content, so only the folders that fit are listed
 	status     string
 	loading    string
 }
 
-func newFolderBrowser(form *addProject, start string) (*folderBrowser, tea.Cmd) {
-	s := &folderBrowser{form: form, path: start, height: form.m.height}
-	return s, s.load(start)
+func newFolderBrowser(form *addProject, start string) *folderBrowser {
+	return &folderBrowser{form: form, path: start}
+}
+
+func (s *folderBrowser) init() tea.Cmd { return s.load(s.path) }
+
+func (s *folderBrowser) setSize(width, height int) {
+	s.width, s.height = width, height
+	s.clampOffset()
+}
+
+func (s *folderBrowser) crumbs() []string { return []string{"Projects", "Add project", "Folder"} }
+
+func (s *folderBrowser) typing() bool { return false }
+
+func (s *folderBrowser) keys() keyMap {
+	return keyMap{rows: [][]key.Binding{
+		{keyMove, browserKeys.Open, browserKeys.Parent},
+		{browserKeys.Hidden, browserKeys.Select, keyBack},
+	}}
 }
 
 // load reads a folder in the background, so a large folder does not freeze
@@ -74,11 +91,6 @@ func (s *folderBrowser) load(path string) tea.Cmd {
 }
 
 func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
-	if size, ok := msg.(tea.WindowSizeMsg); ok {
-		s.height = size.Height
-		s.clampOffset()
-		return s, nil
-	}
 	if loaded, ok := msg.(folderLoadedMsg); ok {
 		if loaded.path != s.loading {
 			return s, nil
@@ -97,34 +109,34 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		s.clampOffset()
 		return s, nil
 	}
-	key, ok := msg.(tea.KeyMsg)
+	k, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return s, nil
 	}
 	dirs := s.visible()
-	switch key.String() {
-	case "esc":
+	switch {
+	case key.Matches(k, keyBack):
 		return s.form, nil
-	case "up", "k":
+	case key.Matches(k, keyUp):
 		if s.cursor > 0 {
 			s.cursor--
 		}
-	case "down", "j":
+	case key.Matches(k, keyDown):
 		if s.cursor < len(dirs)-1 {
 			s.cursor++
 		}
-	case "enter":
+	case key.Matches(k, browserKeys.Open):
 		if len(dirs) == 0 {
 			return s, nil
 		}
 		cmd := s.load(filepath.Join(s.path, dirs[s.cursor]))
 		s.clampOffset()
 		return s, cmd
-	case "backspace", "left", "h":
+	case key.Matches(k, browserKeys.Parent):
 		cmd := s.load(filepath.Dir(s.path))
 		s.clampOffset()
 		return s, cmd
-	case ".":
+	case key.Matches(k, browserKeys.Hidden):
 		s.showHidden = !s.showHidden
 		if s.cursor > len(s.visible())-1 {
 			s.cursor = len(s.visible()) - 1
@@ -132,13 +144,16 @@ func (s *folderBrowser) update(msg tea.Msg) (screen, tea.Cmd) {
 		if s.cursor < 0 {
 			s.cursor = 0
 		}
-	case "s":
+	case key.Matches(k, browserKeys.Select):
 		if len(s.found.Files) == 0 {
 			s.status = "Choose a folder that holds a SQLite database"
 			s.clampOffset()
 			return s, nil
 		}
-		s.form.inputs[fieldDir].SetValue(s.path)
+		dir := &s.form.form.fields[fieldDir]
+		dir.input.SetValue(s.path)
+		dir.err = ""
+		s.form.status = ""
 		return s.form, nil
 	}
 	s.clampOffset()
@@ -159,11 +174,6 @@ func (s *folderBrowser) visible() []string {
 }
 
 func (s *folderBrowser) view() string {
-	header := s.path + "\n\n"
-	footer := s.footer()
-
-	// The renderer drops the top lines of a view taller than the terminal,
-	// so list only the folders that fit between the header and the footer.
 	dirs := s.visible()
 	first, last := 0, len(dirs)
 	if rows := s.rows(); rows > 0 {
@@ -171,44 +181,51 @@ func (s *folderBrowser) view() string {
 		last = min(s.offset+rows, len(dirs))
 	}
 
-	var b strings.Builder
-	b.WriteString(header)
+	lines := []string{s.header(), ""}
 	for i := first; i < last; i++ {
-		fmt.Fprintf(&b, "%s %s\n", cursorMark(i == s.cursor), dirs[i])
+		name := dirs[i]
+		if i == s.cursor {
+			name = selectedStyle.Render(name)
+		}
+		lines = append(lines, truncate(marker(i == s.cursor)+name, s.width))
 	}
-	b.WriteString(footer)
-	return b.String()
+	lines = append(lines, "", s.details())
+	return strings.Join(lines, "\n")
 }
 
-func (s *folderBrowser) footer() string {
-	var footer strings.Builder
-	footer.WriteString("\n")
+// header is the path of the folder shown, wrapped to the screen.
+func (s *folderBrowser) header() string { return titleStyle.Render(wrap(s.path, s.width)) }
+
+// details says what is in the folder, with the last refusal under it.
+func (s *folderBrowser) details() string {
+	var out string
 	switch {
 	case s.loading != "":
-		footer.WriteString("Reading\n")
+		out = mutedStyle.Render("Reading")
 	case len(s.found.Files) > 0:
-		fmt.Fprintf(&footer, "%s\n", strings.Join(s.found.Files, ", "))
+		out = okStyle.Render(wrap(strings.Join(s.found.Files, ", "), s.width))
 	default:
-		fmt.Fprintf(&footer, "%s\n", s.found.Reason())
+		out = mutedStyle.Render(wrap(s.found.Reason(), s.width))
 	}
 	if s.status != "" {
-		fmt.Fprintf(&footer, "%s\n", s.status)
+		out += "\n" + statusText(flashErr, s.status, s.width)
 	}
-	footer.WriteString(folderBrowserHints)
-	return footer.String()
+	return out
 }
 
 // rows returns how many folders fit between the path at the top and the
-// details below the list, or 0 before the terminal size is known.
+// details below the list, or 0 before the size is known.
 func (s *folderBrowser) rows() int {
 	if s.height <= 0 {
 		return 0
 	}
-	return max(s.height-1-strings.Count(s.path+"\n\n", "\n")-strings.Count(s.footer(), "\n"), 1)
+	// The two 1s are the blank lines above and below the list.
+	used := lipgloss.Height(s.header()) + 1 + 1 + lipgloss.Height(s.details())
+	return max(s.height-used, 1)
 }
 
 // clampOffset keeps the cursor on screen after the cursor, the folder or the
-// terminal size changes.
+// size changes.
 func (s *folderBrowser) clampOffset() {
 	rows := s.rows()
 	if rows == 0 {
